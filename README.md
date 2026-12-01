@@ -41,7 +41,7 @@ p { margin: 0; }
 }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 .hud { position: absolute; inset: 0 0 auto 0; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; padding: 0.7rem 0.9rem; pointer-events: none; font-weight: 600; font-variant-numeric: tabular-nums; }
-.lives { color: var(--rose); letter-spacing: 0.15em; }
+.lives { color: var(--rose); letter-spacing: 0.05em; }
 #score { font-family: var(--font-display); font-size: 1.2rem; letter-spacing: 0.18em; }
 .note {
   position: absolute; left: 0.9rem; right: 0.9rem; top: 3rem; text-align: center; font-family: var(--font-display); font-size: 1.15rem; line-height: 1.3;
@@ -49,12 +49,19 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 }
 .note.show { opacity: 1; }
 .overlay {
-  position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 1rem; text-align: center;
+  position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: safe center; align-items: center; gap: 1rem; text-align: center; overflow-y: auto;
   padding: 1.5rem; background: rgba(20, 15, 36, 0.86);
 }
 .overlay[hidden] { display: none; }
 .overlay h2 { font-family: var(--font-display); font-weight: 400; font-size: 1.9rem; line-height: 1.15; margin: 0; text-wrap: balance; }
 .overlay p { color: var(--muted); max-width: 20rem; }
+.meaning { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.8rem; text-align: left; width: 100%; max-width: 20rem; }
+.meaning[hidden] { display: none; }
+.meaning li { opacity: 0; transform: translateY(8px); transition: opacity 1.6s ease, transform 1.6s ease; }
+.meaning li.show { opacity: 1; transform: none; }
+.meaning .word { margin: 0; font-family: var(--font-display); font-size: 1.3rem; line-height: 1.2; color: var(--ink); }
+.meaning .big { font-size: 1.9rem; color: var(--glow); text-shadow: 0 0 14px rgba(255, 210, 154, 0.55); }
+.meaning .line { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.98rem; line-height: 1.45; }
 .btn {
   min-height: 3rem; padding: 0.7rem 1.6rem; border-radius: 999px; border: 1px solid var(--rose); background: var(--rose); color: #2a0f1c;
   font: inherit; font-weight: 600; cursor: pointer;
@@ -78,7 +85,8 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
     <p class="note" id="note" aria-live="polite"></p>
     <div class="overlay" id="overlay">
       <h2 id="o-title">Catch the Hearts</h2>
-      <p id="o-text">Drag to move the bowl. Catch the hearts in order to spell your name, and dodge the bad-day clouds.</p>
+      <p id="o-text">Drag to move the bowl. Catch the hearts in order to spell your name three times, and dodge the bad-day clouds.</p>
+      <ul class="meaning" id="o-list" hidden></ul>
       <button class="btn" type="button" id="o-btn">Play</button>
     </div>
   </div>
@@ -90,7 +98,9 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 (function () {
   /* Edit these to make the game more personal */
   var NAME = "Senuuuu";
-  var GOAL = NAME.length;
+  var ROUNDS = 3;
+  var GOAL = NAME.length * ROUNDS;
+  var LIVES = 5;
   var notes = [
     "S is for Senuuuu, my favorite person.",
     "E is for every day I get to know you.",
@@ -98,7 +108,21 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
     "U is for you, making plain days feel like something.",
     "U is for understanding you better than I did.",
     "U is for ugly arguments I'll handle better.",
-    "U is for you, always. Still sorry. Still yours."
+    "U is for you, always. Spell it again?",
+    "You listen better than anyone I know.",
+    "I'm proud of you more than I say.",
+    "You make bad days feel smaller.",
+    "Your laugh fixes my bad moods.",
+    "You deserve to be heard first.",
+    "Being around you feels like home.",
+    "You're the best part of my day. One more round.",
+    "I'm sorry for the way I hurt you.",
+    "I'll check in on you without being asked.",
+    "I'll say sorry for the real thing.",
+    "You matter more to me than being right.",
+    "Thank you for playing this with me.",
+    "I'd choose you again, every time.",
+    "Still sorry. Still yours."
   ];
 
   var field = document.getElementById("field"), cv = document.getElementById("game"), ctx = cv.getContext("2d");
@@ -106,7 +130,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
   var overlay = document.getElementById("overlay"), oTitle = document.getElementById("o-title"), oText = document.getElementById("o-text"), oBtn = document.getElementById("o-btn");
 
   var W = 300, H = 400, dpr = 1, stars = [];
-  var state = "idle", items = [], sparks = [], caught = 0, lives = 3, spawnT = 0, noteT = 0, flash = 0, last = 0;
+  var state = "idle", items = [], sparks = [], caught = 0, lives = 5, spawnT = 0, noteT = 0, flash = 0, last = 0;
   var player = { x: 150, tx: 150, w: 80, h: 18, y: 340 };
   var keys = { left: false, right: false };
 
@@ -139,27 +163,59 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
   }
 
   function setHud() {
-    var h = "";
-    for (var n = 0; n < NAME.length; n++) h += '<span style="opacity:' + (n < caught ? 1 : 0.3) + ';color:' + (n < caught ? "#ffd29a" : "#f6eef7") + '">' + NAME[n].toUpperCase() + "</span>";
+    var h = "", done = caught >= GOAL ? NAME.length : caught % NAME.length;
+    var rnd = Math.min(ROUNDS, Math.floor(caught / NAME.length) + 1);
+    for (var n = 0; n < NAME.length; n++) h += '<span style="opacity:' + (n < done ? 1 : 0.3) + ';color:' + (n < done ? "#ffd29a" : "#f6eef7") + '">' + NAME[n].toUpperCase() + "</span>";
+    h += '<small style="font-family:var(--font-body);font-size:0.75rem;letter-spacing:0;opacity:0.7;margin-left:0.6rem">' + rnd + "/" + ROUNDS + "</small>";
     scoreEl.innerHTML = h;
-    scoreEl.setAttribute("aria-label", caught + " of " + GOAL + " letters of " + NAME);
-    var s = ""; for (var i = 0; i < 3; i++) s += i < lives ? "♥" : "♡";
+    scoreEl.setAttribute("aria-label", "Round " + rnd + " of " + ROUNDS + ", " + done + " of " + NAME.length + " letters of " + NAME);
+    var s = ""; for (var i = 0; i < LIVES; i++) s += i < lives ? "♥" : "♡";
     livesEl.textContent = s;
     livesEl.setAttribute("aria-label", lives + " lives left");
   }
   function showNote(text, ms) {
     noteEl.textContent = text; noteEl.classList.add("show"); noteT = ms / 1000;
   }
+  var oList = document.getElementById("o-list"), winTimers = [];
+  function clearWin() { winTimers.forEach(clearTimeout); winTimers = []; }
   function showOverlay(title, text, btn) {
+    clearWin(); oList.hidden = true; oBtn.hidden = false;
     oTitle.textContent = title; oText.textContent = text; oBtn.textContent = btn;
     overlay.hidden = false; oBtn.focus({ preventScroll: true });
   }
+  function showWin() {
+    showOverlay("That's you, " + NAME, "Read it slowly. Every letter is true.", "Play again");
+    var lines = [
+      ["Soft place to land", "You're where I want to land at the end of every long day."],
+      ["Every little thing", "I treasure every little thing about you, even the quiet ones."],
+      ["Never taken for granted", "I'll never treat your love like something I'm owed."],
+      ["Unlike anyone", "There is no one else like you, and I wouldn't want there to be."],
+      ["Understanding", "I want to understand you better, and I'm listening now."],
+      ["Us", "I still believe in us, and I'll take care of it, and of you."],
+      ["Until the last star goes out", "I'm choosing you. Still sorry. Still yours."]
+    ];
+    var STEP = 3400, FIRST = 1500;
+    oList.innerHTML = ""; oList.hidden = false; oBtn.hidden = true;
+    lines.forEach(function (pair, i) {
+      var li = document.createElement("li");
+      var word = document.createElement("p"); word.className = "word";
+      var big = document.createElement("span"); big.className = "big"; big.textContent = pair[0].charAt(0);
+      word.appendChild(big); word.appendChild(document.createTextNode(pair[0].slice(1)));
+      var line = document.createElement("p"); line.className = "line"; line.textContent = pair[1];
+      li.appendChild(word); li.appendChild(line); oList.appendChild(li);
+      winTimers.push(setTimeout(function () { li.classList.add("show"); li.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, FIRST + i * STEP));
+    });
+    winTimers.push(setTimeout(function () {
+      oText.textContent = "Thank you for playing with me, babe.";
+      oBtn.hidden = false; oBtn.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }, FIRST + lines.length * STEP));
+  }
 
   function start() {
-    caught = 0; lives = 3; items = []; sparks = []; spawnT = 0.4; noteT = 0; flash = 0;
+    caught = 0; lives = LIVES; items = []; sparks = []; spawnT = 0.4; noteT = 0; flash = 0;
     noteEl.classList.remove("show");
     player.x = player.tx = W / 2;
-    state = "play"; overlay.hidden = true; setHud();
+    clearWin(); state = "play"; overlay.hidden = true; setHud();
     last = performance.now();
   }
   oBtn.addEventListener("click", start);
@@ -171,7 +227,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
     items.push({
       type: isCloud ? "cloud" : "heart", r: r,
       x: r + Math.random() * (W - r * 2), y: -r * 2,
-      vy: (H * 0.2) + Math.random() * (H * 0.12) + caught * (H * 0.006), ph: Math.random() * 6.28
+      vy: (H * 0.07) + Math.random() * (H * 0.03) + caught * (H * 0.0015), ph: Math.random() * 6.28
     });
   }
   function burst(x, y, color) {
@@ -187,7 +243,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
     player.x += (player.tx - player.x) * Math.min(1, dt * 16);
 
     spawnT -= dt;
-    if (spawnT <= 0) { spawn(); spawnT = Math.max(0.42, 0.85 - caught * 0.035); }
+    if (spawnT <= 0) { spawn(); spawnT = Math.max(1.2, 1.8 - caught * 0.05); }
 
     for (var i = items.length - 1; i >= 0; i--) {
       var it = items[i];
@@ -203,7 +259,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
           showNote("Bad-day cloud. Shake it off.", 1600);
         }
         setHud();
-        if (caught >= GOAL) { state = "win"; showOverlay("That's you, " + NAME, "Every note was true, and I have a lot more. I'm sorry, babe. Thank you for playing with me.", "Play again"); return; }
+        if (caught >= GOAL) { state = "win"; showWin(); return; }
         if (lives <= 0) { state = "lose"; showOverlay("Rough day. It happens.", "Shake it off and try again. I'll be right here.", "Try again"); return; }
       } else if (it.y > H + it.r * 2) {
         items.splice(i, 1);
@@ -231,7 +287,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
         heartPath(it.x, it.y, it.r * pulse); ctx.fill(); ctx.shadowBlur = 0;
         ctx.fillStyle = "#2a0f1c"; ctx.font = "700 " + Math.round(it.r * 1.05) + "px Figtree, system-ui, sans-serif";
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillText(NAME[Math.min(caught, GOAL - 1)].toUpperCase(), it.x, it.y + it.r * 0.05);
+        ctx.fillText(NAME[caught % NAME.length].toUpperCase(), it.x, it.y + it.r * 0.05);
       } else {
         ctx.fillStyle = "#6d5f8f"; cloudPath(it.x, it.y, it.r); ctx.fill();
         ctx.fillStyle = "#f6eef7"; ctx.beginPath(); ctx.arc(it.x - it.r * 0.25, it.y, 2, 0, 6.283); ctx.arc(it.x + it.r * 0.25, it.y, 2, 0, 6.283); ctx.fill();
@@ -273,5 +329,3 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
   last = performance.now(); requestAnimationFrame(frame);
 })();
 </script>
-
-
